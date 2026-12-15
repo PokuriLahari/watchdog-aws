@@ -221,3 +221,13 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# AWS SAM
+.aws-sam/
+samconfig.toml.bak
+
+# Local AWS credentials and keys: never commit these
+.aws/
+*.pem
+*.key
+credentials
