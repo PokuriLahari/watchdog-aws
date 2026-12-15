@@ -12,7 +12,7 @@ monitored page changes.
 
 It is a cloud-native redesign of my earlier local application,
 [intelligent-website-change-detection](https://github.com/PokuriLahari/intelligent-website-change-detection),
-which used Flask, SQLite-style local storage and SMTP email.
+which used Flask, local storage and SMTP email.
 
 ## Planned architecture
 
