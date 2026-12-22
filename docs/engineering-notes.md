@@ -23,6 +23,28 @@ Application code goes in `src/watchdog/`, tests in `tests/`.
 Foundation files were written by hand to save Kiro credits for the
 detection engine and to make sure I understand every line.
 
+### Detection rules (Phase 2)
+- Kept the v1 classifier thresholds: major if more than 10% of old lines
+  changed or more than 20 lines changed; minor if a keyword appears in
+  changed lines or more than 3 lines changed.
+- Keywords match whole words only (v1 used substring matching, so "new"
+  matched "news").
+- New status `trivial`: hash changed but too small to alert on. `none`
+  means the hash is identical.
+- Known limitation: the baseline snapshot is replaced even for trivial
+  changes, so slow drift in small steps never alerts.
+
+### Fetcher (Phase 2)
+- Dropped v1's random sleep (Lambda bills for waiting) and browser
+  impersonation. Uses an honest WatchDog user agent.
+- Redirects are followed one hop at a time, with every target validated
+  before it is requested (SSRF protection).
+
+### Libraries
+- requests and beautifulsoup4, packaged by SAM from requirements.
+- Runtime and dev requirements will be split later so pytest is not
+  shipped to Lambda.
+
 ## Bugs and challenges
 
 (none yet)
