@@ -47,8 +47,17 @@ detection engine and to make sure I understand every line.
 
 ## Bugs and challenges
 
-(none yet)
+- Design bug caught in review before implementation: the generated design
+  split `get_text("\n")` output on newlines, which also split inside a single
+  text node. A paragraph re-wrapped in the HTML source produced different
+  output, violating the requirement that markup-whitespace-only differences
+  compare equal, and the planned tests would not have caught it. Found by
+  reviewing the design and testing a prototype. Fixed by iterating
+  `soup.strings` and normalizing each text node; regression test added.
 
 ## Cost observations
 
-(none yet: no AWS resources deployed)
+- Kiro spec 1 (normalizer and hasher): requirements phase 0.88 credits;
+  whole session (requirements, design, tasks, implementation) not recorded
+  credits.
+- AWS: no resources deployed yet.
