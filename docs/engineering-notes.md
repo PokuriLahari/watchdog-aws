@@ -58,6 +58,5 @@ detection engine and to make sure I understand every line.
 ## Cost observations
 
 - Kiro spec 1 (normalizer and hasher): requirements phase 0.88 credits;
-  whole session (requirements, design, tasks, implementation) not recorded
-  credits.
+  whole session (requirements, design, tasks, implementation) 5.05 credits.
 - AWS: no resources deployed yet.
