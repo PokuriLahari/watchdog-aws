@@ -52,16 +52,17 @@ class FakeStore:
     def append_history(self, site_id, event):
         self.history.append((site_id, event))
 
-    def claim_notification(self, site_id, old_hash, new_hash):
-        key = (site_id, old_hash, new_hash)
+    def claim_notification(self, site_id, old_hash, new_hash, snapshot_version):
+        key = (site_id, snapshot_version, old_hash, new_hash)
         if key in self.claimed:
             return False
         self.claimed.add(key)
         return True
 
-    def release_notification(self, site_id, old_hash, new_hash):
-        self.released.append((site_id, old_hash, new_hash))
-        self.claimed.discard((site_id, old_hash, new_hash))
+    def release_notification(self, site_id, old_hash, new_hash, snapshot_version):
+        key = (site_id, snapshot_version, old_hash, new_hash)
+        self.released.append(key)
+        self.claimed.discard(key)
 
 
 class FakeNotifier:
@@ -314,4 +315,44 @@ def test_change_a_to_b_to_c_notifies_twice():
     assert pairs[0][1] == pairs[1][0]
     assert pairs[0][0] != pairs[0][1]
     assert pairs[1][0] != pairs[1][1]
+
+class FakeClock:
+    """Clock fake returning a distinct UTC datetime per call."""
+
+    def __init__(self):
+        self.tick = 0
+
+    def __call__(self):
+        self.tick += 1
+        return datetime(2026, 1, 1, 0, self.tick, tzinfo=timezone.utc)
+
+
+def test_a_b_a_b_a_notifies_four_times():
+    store, notifier = FakeStore(), FakeNotifier()
+    base = make_lines(100)
+    changed = list(base)
+    changed[6] = "New discount today"
+    pages = [page(base), page(changed), page(base), page(changed), page(base)]
+    fetch = FakeFetch(pages)
+    clock = FakeClock()
+    outcomes = [
+        check_site(
+            "site-1",
+            "https://example.com/page",
+            store=store,
+            notifier=notifier,
+            fetch=fetch,
+            now=clock,
+        )
+        for _ in range(5)
+    ]
+    assert [o.status for o in outcomes] == [
+        "baseline", "changed", "changed", "changed", "changed",
+    ]
+    assert all(
+        o.classification.value in ("minor", "major") for o in outcomes[1:]
+    )
+    assert all(o.notified for o in outcomes[1:])
+    assert len(notifier.calls) == 4
+    assert store.snapshots["site-1"].content_hash == outcomes[-1].content_hash
 

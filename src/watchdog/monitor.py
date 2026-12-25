@@ -44,11 +44,11 @@ class MonitorStore(Protocol):
     def append_history(self, site_id: str, event: HistoryEvent) -> None: ...
 
     def claim_notification(
-        self, site_id: str, old_hash: str, new_hash: str
+        self, site_id: str, old_hash: str, new_hash: str, snapshot_version: str
     ) -> bool: ...
 
     def release_notification(
-        self, site_id: str, old_hash: str, new_hash: str
+        self, site_id: str, old_hash: str, new_hash: str, snapshot_version: str
     ) -> None: ...
 
 
@@ -125,7 +125,9 @@ def check_site(
     result = classify_change(previous.text, text)
     notified = False
     if result.classification in (Classification.MINOR, Classification.MAJOR):
-        if store.claim_notification(site_id, previous.content_hash, new_hash):
+        if store.claim_notification(
+            site_id, previous.content_hash, new_hash, previous.fetched_at
+        ):
             try:
                 notifier.notify(
                     site_id=site_id,
@@ -137,7 +139,7 @@ def check_site(
                 )
             except Exception as exc:
                 store.release_notification(
-                    site_id, previous.content_hash, new_hash
+                    site_id, previous.content_hash, new_hash, previous.fetched_at
                 )
                 error = f"notification failed: {type(exc).__name__}: {exc}"
                 store.append_history(
@@ -175,3 +177,4 @@ def check_site(
         "changed", result.classification, notified, new_hash,
         previous.content_hash, None,
     )
+

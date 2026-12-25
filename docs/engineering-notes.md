@@ -66,10 +66,18 @@ detection engine and to make sure I understand every line.
   20,000 normal lines took about 54 ms. Pathological repetitive pages could
   be slow inside Lambda; a line cap is a possible later fix.
 
+- Design bug in notification de-duplication: claims were keyed by
+  (site, old_hash, new_hash) forever, so a page flipping A, B, A, B sent
+  2 alerts for 4 real changes. All 109 tests passed anyway. Found with a
+  flip-flop probe. Fix: key claims on the previous snapshot's fetched_at
+  as well, so retries still de-duplicate but repeat changes alert.
+  Known gap kept: a crash between claiming and sending loses that alert.
+
 ## Cost observations
 
 - Kiro spec 1 (normalizer and hasher): requirements phase 0.88 credits;
   whole session (requirements, design, tasks, implementation) 5.05 credits.
 - AWS: no resources deployed yet.
+
 
 
