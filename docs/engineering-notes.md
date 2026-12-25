@@ -61,9 +61,15 @@ detection engine and to make sure I understand every line.
   for the amendment: 4.08 credits. Known limitation: DNS can change between
   validation and connection (DNS rebinding); not mitigated
 
+- Known limitation: the classifier's diff (difflib.SequenceMatcher with
+  autojunk=False) took about 760 ms on 3,000 near-identical lines, while
+  20,000 normal lines took about 54 ms. Pathological repetitive pages could
+  be slow inside Lambda; a line cap is a possible later fix.
+
 ## Cost observations
 
 - Kiro spec 1 (normalizer and hasher): requirements phase 0.88 credits;
   whole session (requirements, design, tasks, implementation) 5.05 credits.
 - AWS: no resources deployed yet.
+
 
