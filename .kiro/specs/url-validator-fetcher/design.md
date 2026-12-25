@@ -66,6 +66,8 @@ modules are new files; nothing existing changes.
     when `codecs.lookup` recognizes the codec, and otherwise decodes as UTF-8,
     always with `errors="replace"` (`replaces Requirements 7.4, 7.5, 7.6`).
 
+12. **Hostname shape and NAT64.** `urlsplit` keeps backslashes inside the hostname while requests and urllib3 treat a backslash as ending the authority, so a wildcard DNS record such as `127.0.0.1\.example.com` can validate as a public name while the HTTP stack connects to 127.0.0.1. Hostnames must therefore be either IP literals or IDNA encodings whose labels contain only `[a-z0-9-]`, are 1 to 63 characters long, and carry no edge hyphens; anything else, including backslashes, percent signs, spaces, and control characters, is rejected before resolution. IPv6 addresses in `64:ff9b::/96` are also rejected because `ipaddress` reports their embedded IPv4 as globally routable (`replaces Requirements 10.1, 10.2, 10.3`).
+
 ## Architecture
 
 ```mermaid
@@ -90,6 +92,7 @@ flowchart TD
 """Validate URLs to prevent server-side request forgery."""
 
 import ipaddress
+import re
 import socket
 from urllib.parse import urlsplit
 
@@ -103,8 +106,31 @@ _BLOCKED_ADDRESSES = (
 )
 
 
+_NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+_LABEL_RE = re.compile(r"[a-z0-9-]{1,63}")
+
+
 class UnsafeURLError(ValueError):
     """Raised when a URL is rejected as unsafe to request."""
+
+
+def _hostname_is_safe(host: str) -> bool:
+    """Return True when *host* is an IP literal or a well-formed DNS name."""
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        pass
+    try:
+        encoded = host.encode("idna")
+    except UnicodeError:
+        return False
+    for label in encoded.split(b"."):
+        if not _LABEL_RE.fullmatch(label.decode("ascii")):
+            return False
+        if label.startswith(b"-") or label.endswith(b"-"):
+            return False
+    return True
 
 
 def validate_url(url: str, resolver=socket.getaddrinfo) -> str:
@@ -124,6 +150,8 @@ def validate_url(url: str, resolver=socket.getaddrinfo) -> str:
     host = host.rstrip(".")
     if host == "localhost" or host.endswith(_BLOCKED_HOST_SUFFIXES):
         raise UnsafeURLError("local hostname")
+    if not _hostname_is_safe(host):
+        raise UnsafeURLError("unacceptable hostname")
     try:
         port = parts.port
     except ValueError as exc:
@@ -144,6 +172,8 @@ def validate_url(url: str, resolver=socket.getaddrinfo) -> str:
         if address in _BLOCKED_ADDRESSES:
             raise UnsafeURLError("blocked address")
         if address.version == 6:
+            if address in _NAT64_NETWORK:
+                raise UnsafeURLError("NAT64 address")
             mapped = address.ipv4_mapped
             if mapped is not None:
                 address = mapped
@@ -161,7 +191,7 @@ scheme or brackets), matching the `getaddrinfo(host, port)` signature; tests
 inject a fake with the same shape. `socket.gaierror` subclasses `OSError`, so
 the single `OSError` catch covers resolution failures (`replaces Requirements
 1.2, 1.4, 2.1, 2.2, 2.3, 2.4, 2.5, 3.1, 3.2, 3.3, 4.1, 4.2, 4.3, 4.4, 4.5,
-4.6, 4.7, 4.8`).
+4.6, 4.7, 4.8, 10.1, 10.2, 10.3`).
 
 ### `src/watchdog/fetcher.py` (low-level)
 
@@ -350,7 +380,7 @@ Example-based pytest modules, per Requirement 9:
   a host resolving to one public and one private address; and resolver failure
   (`socket.gaierror`). It asserts that a public
   HTTPS URL with an injected public-address resolver returns the URL unchanged,
-  and that non-string input raises `TypeError` (`replaces Requirements 9.1`).
+  parser-differential hostnames containing a backslash before a dot, hostnames containing ``%00`` or a space, and the NAT64 literal ``http://[64:ff9b::7f00:1]/`` are rejected while ``https://sub.example.com/a/b?q=1`` and the IDNA hostname ``http://bücher.example.com/`` are accepted, and that non-string input raises ``TypeError`` (``replaces Requirements 9.1, 10.1, 10.2, 10.3``).
 - `tests/test_fetcher.py` uses a fake session that records requested URLs and
   returns scripted fake responses (redirect chains, oversized chunk lists,
   wrong content types, 404, raising `requests.exceptions.Timeout` and
@@ -408,5 +438,7 @@ For every response body, the fetch aborts with `FetchError` as soon as the
 cumulative bytes read exceed `max_bytes`, regardless of how much more the
 server would send.
 **Validates: Requirements 7.3**
+
+
 
 

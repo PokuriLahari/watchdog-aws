@@ -1,4 +1,4 @@
-# Requirements Document
+﻿# Requirements Document
 
 ## Introduction
 
@@ -34,6 +34,9 @@ injected fakes.
   header against the current URL with `urljoin`.
 - **Blocked address**: Either `169.254.169.254` or `fd00:ec2::254`, rejected
   by explicit comparison as defense in depth.
+
+- **Hostname shape rule**: A hostname is acceptable only when it is an IP literal or its IDNA encoding consists solely of dot-separated labels of lowercase letters, digits, and hyphens, each 1 to 63 characters with no leading or trailing hyphen.
+- **NAT64 range**: The IPv6 prefix 64:ff9b::/96, whose addresses embed an IPv4 address that ipaddress reports as globally routable.
 
 ## Requirements
 
@@ -252,17 +255,7 @@ The test suite SHALL cover both modules using injected fakes only.
 
 #### Acceptance Criteria
 
-9.1 WHEN the pytest suite runs, THEN tests in `tests/test_url_validator.py`
-SHALL assert `UnsafeURLError` for: URLs longer than 2048 characters; `file://`
-and `ftp://` schemes; missing hostname; credentials in the URL; port 8080;
-hostname `localhost`; names ending in `.localhost`, `.local`, or `.internal`;
-resolver results containing `127.0.0.1`, `10.0.0.5`, `169.254.169.254`,
-`fd00:ec2::254`, `::1`, and `::ffff:127.0.0.1`; the hostname `2130706433`
-whose fake resolver returns `127.0.0.1`; a resolver that returns a garbage
-address string, rejected as `UnsafeURLError`; a host resolving to one public
-and one private address; and resolution failure. The tests SHALL also assert
-that a public-address URL is accepted and returned unchanged and that
-non-string input raises `TypeError`.
+9.1 WHEN the pytest suite runs, THEN tests in `tests/test_url_validator.py` SHALL assert `UnsafeURLError` for: URLs longer than 2048 characters; `file://` and `ftp://` schemes; missing hostname; credentials in the URL; port 8080; hostname `localhost`; names ending in `.localhost`, `.local`, or `.internal`; resolver results containing `127.0.0.1`, `10.0.0.5`, `169.254.169.254`, `fd00:ec2::254`, `::1`, and `::ffff:127.0.0.1`; the hostname `2130706433` whose fake resolver returns `127.0.0.1`; a resolver that returns a garbage address string, rejected as `UnsafeURLError`; a host resolving to one public and one private address; and resolution failure. The tests SHALL also assert that a public-address URL is accepted and returned unchanged, that `https://sub.example.com/a/b?q=1` and the IDNA hostname `http://bücher.example.com/` are accepted, that parser-differential hostnames containing a backslash before a dot, a hostname containing `%00`, a hostname containing a space, and the NAT64 literal `http://[64:ff9b::7f00:1]/` are rejected, and that non-string input raises `TypeError`.
 
 9.2 WHEN the pytest suite runs, THEN tests in `tests/test_fetcher.py` SHALL
 assert: a successful fetch; a redirect to a safe URL is followed; redirects to
@@ -273,9 +266,27 @@ unsafe URL; too many redirects raise `FetchError`; an oversized body raises
 `FetchError`; a timeout is wrapped as `FetchError`; the WatchDog User-Agent
 header is sent; and responses are closed. The tests SHALL also assert decoding
 behaviour: a UTF-8 body delivered with Content-Type `text/html` and no charset
-decodes `café €10` correctly; a body with an explicit `charset=iso-8859-1` is
+decodes `cafÃ© â‚¬10` correctly; a body with an explicit `charset=iso-8859-1` is
 decoded with that codec; and an unknown charset name falls back to UTF-8
 without raising.
 
 9.3 THE tests SHALL never use the real network or real DNS, injecting a fake
 resolver and a fake session throughout.
+
+### Requirement 10: Hostname shape and NAT64 rejection
+
+**User Story:** As the security owner, I want hostnames constrained to forms both the validator and the HTTP stack interpret identically, and NAT64 addresses rejected, so parser differentials cannot bypass the address checks.
+
+The URL Validator SHALL constrain hostname shape and reject NAT64 addresses.
+
+#### Acceptance Criteria
+
+10.1 WHERE the hostname is not an IP literal, THE URL Validator SHALL accept it only when its IDNA encoding consists solely of dot-separated labels of lowercase letters, digits, and hyphens, each 1 to 63 characters long with no leading or trailing hyphen.
+
+10.2 WHEN the hostname contains any other character, including a backslash, percent sign, space, or control character, THEN the URL Validator SHALL raise `UnsafeURLError`.
+
+10.3 WHEN an address lies in `64:ff9b::/96`, THEN the URL Validator SHALL raise `UnsafeURLError`, because the embedded IPv4 address is otherwise reported as globally routable.
+
+
+
+

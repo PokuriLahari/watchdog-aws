@@ -147,3 +147,42 @@ def test_empty_resolution_rejected():
 def test_resolution_failure_rejected():
     resolver = FakeResolver(error=socket.gaierror("no such host"))
     check_rejected("http://host.example/", resolver)
+
+import ipaddress
+
+
+class LiteralAwareResolver(FakeResolver):
+    """Resolver that answers IP-literal hostnames with the literal itself."""
+
+    def __call__(self, host, port):
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            return super().__call__(host, port)
+        family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, 6, "", (host, port))]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1\\.example.com/",
+        "http://169.254.169.254\\.example.com/latest/meta-data/",
+        "http://example.com\\.127.0.0.1/",
+        "http://nul%00tag.example.com/",
+        "http://bad host.example.com/",
+    ],
+)
+def test_parser_differential_hostnames_rejected(url):
+    check_rejected(url, FakeResolver())
+
+
+def test_nat64_literal_rejected():
+    check_rejected("http://[64:ff9b::7f00:1]/", LiteralAwareResolver())
+
+
+def test_well_formed_hosts_still_accepted():
+    simple = "https://sub.example.com/a/b?q=1"
+    idna = "http://b\u00fccher.example.com/"
+    assert validate_url(simple, resolver=FakeResolver()) == simple
+    assert validate_url(idna, resolver=FakeResolver()) == idna
