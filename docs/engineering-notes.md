@@ -1,4 +1,4 @@
-# Engineering notes
+﻿# Engineering notes
 
 A running log of decisions, problems and measurements. Only record what actually happened.
 
@@ -55,8 +55,15 @@ detection engine and to make sure I understand every line.
   reviewing the design and testing a prototype. Fixed by iterating
   `soup.strings` and normalizing each text node; regression test added.
 
+- Validator bug found by testing after implementation: `urlsplit` keeps a backslash inside the hostname while requests and urllib3 treat the backslash as ending the authority, so `http://127.0.0.1\.example.com/` validated as a public wildcard DNS name while the fetch would connect to 127.0.0.1. Fixed by requiring hostnames to be IP literals or IDNA labels of `[a-z0-9-]` (1 to 63 characters, no edge hyphens) and by rejecting `64:ff9b::/96` (NAT64).
+  Status: fixed in b0fbc01 and verified by rerunning the attack cases
+  (backslash hosts, NAT64, %00 and whitespace now rejected). Kiro estimate
+  for the amendment: 4.08 credits. Known limitation: DNS can change between
+  validation and connection (DNS rebinding); not mitigated
+
 ## Cost observations
 
 - Kiro spec 1 (normalizer and hasher): requirements phase 0.88 credits;
   whole session (requirements, design, tasks, implementation) 5.05 credits.
 - AWS: no resources deployed yet.
+
