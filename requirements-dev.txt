@@ -1,4 +1,4 @@
--r requirements.txt
+-r src/requirements.txt
 boto3==1.45.0
 pytest==9.2.0
 moto[s3,dynamodb,sns]==5.2.7

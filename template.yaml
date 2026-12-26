@@ -1,0 +1,159 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: WatchDog AWS serverless website change detection
+
+Parameters:
+  AlertEmail:
+    Type: String
+    Description: Email address that receives change alerts; required, no default
+  ScheduleExpression:
+    Type: String
+    Default: "rate(15 minutes)"
+    Description: EventBridge scheduler expression for monitor runs
+  ScheduleState:
+    Type: String
+    Default: ENABLED
+    AllowedValues: [ENABLED, DISABLED]
+    Description: Enable or disable the schedule without redeploying code
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    Description: CloudWatch log retention in days for the function log group
+
+Resources:
+  SnapshotBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # No hard-coded bucket name: the account/stack owns a unique generated
+      # name, which avoids clashes and privileges nothing by name.
+      BucketEncryption:
+        # SSE-S3 default encryption at rest with AWS-managed keys.
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        # All four blocks on: snapshots are private data and must never be
+        # reachable through public access paths.
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-snapshots
+            # Snapshot history only needs 90 days; older bodies are deleted so
+            # storage cost and retained page content stay bounded.
+            Prefix: snapshots/
+            Status: Enabled
+            ExpirationInDays: 90
+            AbortIncompleteMultipartUpload:
+              # Reap abandoned multipart uploads after 7 days so failed runs
+              # cannot leave orphaned parts billed forever.
+              DaysAfterInitiation: 7
+
+  MonitorTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      # On-demand billing: checks run every few minutes, so reserved capacity
+      # would cost more than the sparse requests.
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        # Notification claims self-expire via the ttl attribute, so repeated
+        # transitions stay alertable without manual cleanup jobs.
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        # Explicitly off: data is reconstructible from the monitored sites, so
+        # the cheaper backup tier is deliberate.
+        PointInTimeRecoveryEnabled: false
+
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      # Email subscription sends alerts to the operator without storing any
+      # credentials in code or configuration.
+      Subscription:
+        - Endpoint: !Ref AlertEmail
+          Protocol: email
+
+  FunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # Explicit short retention: logs contain site ids and statuses only, and
+      # keeping them indefinitely would retain stale monitoring metadata.
+      RetentionInDays: !Ref LogRetentionDays
+
+  MonitorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: watchdog.handler.lambda_handler
+      CodeUri: src/
+      MemorySize: 256
+      Timeout: 120
+      Architectures: [x86_64]
+      LoggingConfig:
+        # Route function logs to the explicitly retained log group above.
+        LogGroup: !Ref FunctionLogGroup
+      Environment:
+        Variables:
+          # References only: resource names and ARNs come from this stack, so
+          # nothing environment-specific or secret is hard-coded.
+          BUCKET_NAME: !Ref SnapshotBucket
+          TABLE_NAME: !Ref MonitorTable
+          TOPIC_ARN: !Ref AlertTopic
+      Policies:
+        # Inline least-privilege statements only; no managed policies or SAM
+        # policy templates, so the grant is exactly what the handler touches.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - s3:PutObject
+                - s3:GetObject
+              Resource: !Sub "${SnapshotBucket.Arn}/snapshots/*"
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource: !GetAtt MonitorTable.Arn
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref AlertTopic
+      Events:
+        MonitorSchedule:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: !Ref ScheduleExpression
+            State: !Ref ScheduleState
+            FlexibleTimeWindow:
+              Mode: OFF
+            RetryPolicy:
+              # Zero retries: the next scheduled run is the retry, which keeps
+              # alert de-duplication keys stable and avoids duplicate sends.
+              MaximumRetryAttempts: 0
+
+Outputs:
+  BucketName:
+    Description: Snapshot bucket name
+    Value: !Ref SnapshotBucket
+  TableName:
+    Description: Monitor table name
+    Value: !Ref MonitorTable
+  TopicArn:
+    Description: Alert topic ARN
+    Value: !Ref AlertTopic
+  FunctionName:
+    Description: Monitor function name
+    Value: !Ref MonitorFunction
