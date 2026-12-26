@@ -231,3 +231,4 @@ samconfig.toml.bak
 *.pem
 *.key
 credentials
+samconfig.toml

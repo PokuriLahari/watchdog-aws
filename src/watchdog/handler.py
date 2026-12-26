@@ -15,6 +15,7 @@ from watchdog.sns_notifier import SnsNotifier
 
 _FETCH = fetch_html
 _LOGGER = logging.getLogger(__name__)
+_LOGGER.setLevel(logging.INFO)
 _CLIENTS: dict = {}
 
 
