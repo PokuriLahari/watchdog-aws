@@ -81,3 +81,29 @@ detection engine and to make sure I understand every line.
 
 
 
+
+
+## First real AWS deployment (26 Dec 2026)
+
+- Account type: "Sign up for AWS (new)" project account owned by a Builder ID, with no root user. Signed in using `aws login` (temporary credentials, no access keys created). The caller is a role named AccountFullAccessRole.
+
+- The account's home Region is ap-southeast-2. The CLI offered it on login. Regional services outside the home Region are denied. We deployed to ap-southeast-2.
+
+- First `sam deploy` failed at change-set creation with "AWS::EarlyValidation::PropertyValidation". The generic error did not name the cause. `aws cloudformation describe-events --change-set-name <name> --stack-name <stack>` showed it: "false is not a valid enum value. Supported values: [OFF, FLEXIBLE]" at FlexibleTimeWindow/Mode.
+
+- Cause: unquoted `Mode: OFF` in template.yaml is parsed by YAML as boolean false. Fix: `Mode: "OFF"`. `sam validate --lint` had passed locally; only AWS's live validation caught it.
+
+- Second deploy succeeded (stack watchdog-aws, ap-southeast-2).
+
+- Test run 1 (manual invoke, site example.com): status baseline, no alert. Created 1 S3 object (156 bytes), DynamoDB items SITES/SITE#example, SITE#example/LATEST, and a HIST baseline item. Logs showed the JSON lines site_checked and run_summary, so the INFO logging fix works on real Lambda.
+
+- Run 1 numbers: duration 1814.95 ms, billed 2504 ms, init (cold start) 688.27 ms, max memory 107 MB of 256 MB. site_checked duration 288.36 ms.
+
+- Test run 2: site URL changed to a different page. Result: changed, major, notified true. The alert email arrived (SNS subscription was confirmed). Test run 3 straight after: unchanged, no second email.
+
+- Observation: S3 keys contain colons and a plus sign from the ISO timestamp (works, but unusual).
+
+- Kiro credits at this point: 39.03 of 50 used on the Free plan.
+
+- Schedule was left DISABLED during testing.
+

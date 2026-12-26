@@ -138,7 +138,7 @@ Resources:
             ScheduleExpression: !Ref ScheduleExpression
             State: !Ref ScheduleState
             FlexibleTimeWindow:
-              Mode: OFF
+              Mode: "OFF"
             RetryPolicy:
               # Zero retries: the next scheduled run is the retry, which keeps
               # alert de-duplication keys stable and avoids duplicate sends.
