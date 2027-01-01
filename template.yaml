@@ -18,7 +18,19 @@ Parameters:
   LogRetentionDays:
     Type: Number
     Default: 14
-    Description: CloudWatch log retention in days for the function log group
+    Description: CloudWatch log retention in days for the function log groups
+  ApiThrottleRateLimit:
+    Type: Number
+    Default: 2
+    Description: Steady-state API Gateway requests per second
+  ApiThrottleBurstLimit:
+    Type: Number
+    Default: 5
+    Description: Maximum concurrent API Gateway burst requests
+  ApiDailyQuotaLimit:
+    Type: Number
+    Default: 500
+    Description: Maximum API Gateway requests allowed per day
 
 Resources:
   SnapshotBucket:
@@ -144,6 +156,85 @@ Resources:
               # alert de-duplication keys stable and avoids duplicate sends.
               MaximumRetryAttempts: 0
 
+  WatchDogApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      EndpointConfiguration:
+        Type: REGIONAL
+      Auth:
+        # Require an API Gateway key on every method; AWS generates the key
+        # value server-side so no secret ever appears in this template.
+        ApiKeyRequired: true
+        UsagePlan:
+          CreateUsagePlan: PER_API
+          Description: Usage plan for WatchDog API
+          Throttle:
+            RateLimit: !Ref ApiThrottleRateLimit
+            BurstLimit: !Ref ApiThrottleBurstLimit
+          Quota:
+            Limit: !Ref ApiDailyQuotaLimit
+            Period: DAY
+
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      # Separate log group with short retention; logs contain method, route,
+      # status code and site id only (never URLs, API keys or page text).
+      RetentionInDays: !Ref LogRetentionDays
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Runtime: python3.12
+      Handler: watchdog.api_handler.lambda_handler
+      CodeUri: src/
+      MemorySize: 256
+      Timeout: 15
+      Architectures: [x86_64]
+      LoggingConfig:
+        LogGroup: !Ref ApiFunctionLogGroup
+      Environment:
+        Variables:
+          # DynamoDB only: the API never reads snapshots or sends alerts.
+          TABLE_NAME: !Ref MonitorTable
+      Policies:
+        # Least-privilege role separate from MonitorFunction: no S3, no SNS,
+        # and no DynamoDB Scan permission.
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource: !GetAtt MonitorTable.Arn
+      Events:
+        CreateSite:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WatchDogApi
+            Path: /sites
+            Method: POST
+        ListSites:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WatchDogApi
+            Path: /sites
+            Method: GET
+        GetSiteHistory:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WatchDogApi
+            Path: /sites/{id}/history
+            Method: GET
+        DeleteSite:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WatchDogApi
+            Path: /sites/{id}
+            Method: DELETE
+
 Outputs:
   BucketName:
     Description: Snapshot bucket name
@@ -157,3 +248,9 @@ Outputs:
   FunctionName:
     Description: Monitor function name
     Value: !Ref MonitorFunction
+  ApiFunctionName:
+    Description: API function name
+    Value: !Ref ApiFunction
+  ApiUrl:
+    Description: Base URL for the WatchDog REST API (prod stage)
+    Value: !Sub "https://${WatchDogApi}.execute-api.${AWS::Region}.amazonaws.com/prod"
