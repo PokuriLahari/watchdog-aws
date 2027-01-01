@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from watchdog.monitor import HistoryEvent, Snapshot
 
 
+MAX_HISTORY_LIMIT = 200
+
+
 @dataclass(frozen=True)
 class Site:
     """A monitored website registered in DynamoDB."""
@@ -110,6 +113,14 @@ class AwsMonitorStore:
 
     def list_history(self, site_id: str, limit: int = 50) -> list[HistoryEvent]:
         """Return up to *limit* history events for *site_id*, newest first."""
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not 1 <= limit <= MAX_HISTORY_LIMIT
+        ):
+            raise ValueError(
+                f"limit must be an int between 1 and {MAX_HISTORY_LIMIT}"
+            )
         kwargs = {
             "TableName": self.table_name,
             "KeyConditionExpression": "pk = :pk AND begins_with(sk, :prefix)",
@@ -121,6 +132,7 @@ class AwsMonitorStore:
         }
         events: list[HistoryEvent] = []
         while True:
+            kwargs["Limit"] = limit - len(events)
             response = self.ddb.query(**kwargs)
             events.extend(self._history_from_item(i) for i in response["Items"])
             if len(events) >= limit:

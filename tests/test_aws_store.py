@@ -1,6 +1,7 @@
 ﻿"""Tests for watchdog.aws_store using moto."""
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import boto3
 import pytest
@@ -128,6 +129,135 @@ def test_history_round_trips_all_fields_and_orders_newest_first(aws):
     assert events[1].changed_line_count is None
     assert events[0].keyword_hits == ("price",)
     assert events[0].changed_line_count == 3
+
+
+def test_list_history_default_limit_is_50(aws):
+    store = make_store(aws)
+    expected = [
+        make_event(f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00")
+        for i in range(55)
+    ]
+    for event in expected:
+        store.append_history("site-1", event)
+    events = store.list_history("site-1")
+    assert len(events) == 50
+    assert events == list(reversed(expected))[:50]
+
+
+def test_list_history_explicit_limit(aws):
+    store = make_store(aws)
+    expected = [
+        make_event(f"2026-01-01T00:00:{i:02d}+00:00") for i in range(10)
+    ]
+    for event in expected:
+        store.append_history("site-1", event)
+    events = store.list_history("site-1", limit=3)
+    assert events == list(reversed(expected))[:3]
+
+
+def test_list_history_accepts_max_limit_200(aws):
+    store = make_store(aws)
+    expected = [
+        make_event(f"2026-01-01T00:{i // 60:02d}:{i % 60:02d}+00:00")
+        for i in range(205)
+    ]
+    for i in range(0, len(expected), 25):
+        requests = [
+            {
+                "PutRequest": {
+                    "Item": {
+                        "pk": {"S": "SITE#site-1"},
+                        "sk": {"S": f"HIST#{e.checked_at}#{e.kind}"},
+                        "content_hash": {"S": e.content_hash},
+                        "previous_hash": {"S": e.previous_hash},
+                        "classification": {"S": e.classification},
+                        "changed_line_count": {"N": str(e.changed_line_count)},
+                        "keyword_hits": {
+                            "L": [{"S": hit} for hit in e.keyword_hits]
+                        },
+                    }
+                }
+            }
+            for e in expected[i : i + 25]
+        ]
+        aws.ddb.batch_write_item(RequestItems={"watchdog": requests})
+    events = store.list_history("site-1", limit=200)
+    assert len(events) == 200
+    assert events == list(reversed(expected))[:200]
+
+
+@pytest.mark.parametrize(
+    "bad_limit", [201, 0, -1, -50, True, False, 10.0, "10", None]
+)
+def test_list_history_rejects_invalid_limits(aws, bad_limit):
+    store = make_store(aws)
+    with pytest.raises(ValueError):
+        store.list_history("site-1", limit=bad_limit)
+
+
+def test_list_history_passes_limit_to_dynamodb_query(aws):
+    store = make_store(aws)
+    for i in range(10):
+        store.append_history(
+            "site-1", make_event(f"2026-01-01T00:00:{i:02d}+00:00")
+        )
+    with patch.object(aws.ddb, "query", wraps=aws.ddb.query) as spy:
+        events = store.list_history("site-1", limit=4)
+    assert len(events) == 4
+    assert spy.call_count == 1
+    assert spy.call_args.kwargs["Limit"] == 4
+
+    with patch.object(aws.ddb, "query", wraps=aws.ddb.query) as spy:
+        store.list_history("site-1")
+    assert spy.call_count == 1
+    assert spy.call_args.kwargs["Limit"] == 50
+
+
+def test_list_history_updates_limit_across_pages(aws):
+    store = make_store(aws)
+    e1 = make_event("2026-01-01T00:00:01+00:00")
+    e2 = make_event("2026-01-01T00:00:02+00:00")
+    e3 = make_event("2026-01-01T00:00:03+00:00")
+    seen_limits: list[int] = []
+    pages = [
+        {
+            "Items": [
+                {
+                    "pk": {"S": "SITE#site-1"},
+                    "sk": {"S": f"HIST#{e3.checked_at}#{e3.kind}"},
+                },
+                {
+                    "pk": {"S": "SITE#site-1"},
+                    "sk": {"S": f"HIST#{e2.checked_at}#{e2.kind}"},
+                },
+            ],
+            "LastEvaluatedKey": {
+                "pk": {"S": "SITE#site-1"},
+                "sk": {"S": f"HIST#{e2.checked_at}#{e2.kind}"},
+            },
+        },
+        {
+            "Items": [
+                {
+                    "pk": {"S": "SITE#site-1"},
+                    "sk": {"S": f"HIST#{e1.checked_at}#{e1.kind}"},
+                },
+            ]
+        },
+    ]
+
+    def fake_query(**kwargs):
+        seen_limits.append(kwargs["Limit"])
+        return pages.pop(0)
+
+    with patch.object(aws.ddb, "query", side_effect=fake_query):
+        events = store.list_history("site-1", limit=5)
+    assert seen_limits == [5, 3]
+    assert [e.checked_at for e in events] == [
+        e3.checked_at,
+        e2.checked_at,
+        e1.checked_at,
+    ]
 
 
 def test_claim_true_then_false_and_version_scoped(aws):
