@@ -107,3 +107,12 @@ detection engine and to make sure I understand every line.
 
 - Schedule was left DISABLED during testing.
 
+## API deployed (1 Jan 2027)
+
+- API Gateway REST API + API key + usage plan (2 req/s, burst 5, 500/day) deployed successfully on the new account type, region ap-southeast-2.
+- Without key: 403. With key: 200. Unsafe URL (169.254.169.254): 400 "url is not allowed". Extra field: 400. Invalid JSON: 400. limit=0: 400. Create: 201 with random 16-hex id. Delete twice: 200 then 404.
+- Review found and fixed 4 issues before deploy: validator error text leaked to client, deeply nested JSON gave 500, huge limit number gave 500, and limit check now happens before DNS lookup; duplicate URLs rejected.
+- Known limitations: single shared key means every key holder sees and deletes all sites; the 20-site limit is not atomic; deleting a site leaves its history; history returns stored error text.
+- The AWS login session expired after about 12 hours and had to be renewed with aws login.
+- Tests: 199 passing.
+
