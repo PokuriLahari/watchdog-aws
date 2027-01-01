@@ -1,4 +1,4 @@
-﻿"""Tests for watchdog.aws_store using moto."""
+"""Tests for watchdog.aws_store using moto."""
 
 from types import SimpleNamespace
 from unittest.mock import patch

@@ -1,4 +1,4 @@
-﻿"""AWS-backed MonitorStore and site registry adapters."""
+"""AWS-backed MonitorStore and site registry adapters."""
 
 import time
 from dataclasses import dataclass
